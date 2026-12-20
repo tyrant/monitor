@@ -1,6 +1,10 @@
+import fcntl
 import json
+import os
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 
 HEADERS = {"X-API-Key": "test-key", "Content-Type": "application/json"}
@@ -414,6 +418,42 @@ def test_trigger_already_running_redirects_to_busy(app_client):
 
     mock_popen.assert_not_called()
     assert "busy=substack_heart" in resp.headers["Location"]
+
+
+def _triggered_popen(app_client, script):
+    with patch("app.subprocess.Popen", return_value=MagicMock()) as mock_popen:
+        app_client.post(f"/trigger/{script}")
+    return mock_popen
+
+
+@pytest.mark.parametrize("limit", ["MemoryMax=1G", "MemorySwapMax=512M", "CPUQuota=80%"])
+def test_trigger_runs_heart_with_crons_limits(app_client, limit):
+    assert limit in _triggered_popen(app_client, "substack_heart").call_args[0][0]
+
+
+@pytest.mark.parametrize("script", ["substack_heart", "gmail_substack_archive"])
+def test_trigger_takes_crons_lock(app_client, script):
+    command = _triggered_popen(app_client, script).call_args[0][0]
+    assert command[:3] == ["/usr/bin/flock", "-n", f"/tmp/{script}.lock"]
+
+
+def test_trigger_passes_the_user_runtime_dir(app_client):
+    env = _triggered_popen(app_client, "substack_heart").call_args[1]["env"]
+    assert env["XDG_RUNTIME_DIR"] == f"/run/user/{os.getuid()}"
+
+
+def test_trigger_while_cron_runs_it_redirects_to_busy(app_client, tmp_path):
+    with open(tmp_path / "substack_heart.lock", "w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        resp = app_client.post("/trigger/substack_heart")
+    assert "busy=substack_heart" in resp.headers["Location"]
+
+
+def test_trigger_with_a_lock_left_by_a_finished_run_starts_it(app_client, tmp_path):
+    (tmp_path / "substack_heart.lock").touch()
+    with patch("app.subprocess.Popen", return_value=MagicMock()):
+        resp = app_client.post("/trigger/substack_heart")
+    assert "triggered=substack_heart" in resp.headers["Location"]
 
 
 def test_trigger_unavailable_redirects_gracefully(app_client):

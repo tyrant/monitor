@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import re
@@ -37,9 +38,24 @@ NZ_TZ = ZoneInfo("Pacific/Auckland")
 BACKUP_DIR = "/home/noob/blog/backups"
 _BACKUP_FILENAME_RE = re.compile(r"^backup-\d{4}-\d{2}-\d{2}\.sql\.gz$")
 
+LOCK_DIR = "/tmp"
+
+
+def _locked(script: str, command: list[str]) -> list[str]:
+    return ["/usr/bin/flock", "-n", f"{LOCK_DIR}/{script}.lock", *command]
+
+
+# The locks and Heart's limits match the cron lines in ~/Work/scripts/deploy.sh,
+# so a run started here can't overlap a scheduled one or starve the websites.
 SCRIPT_COMMANDS = {
-    "substack_heart":         ["/home/noob/scripts/venv/bin/python", "/home/noob/scripts/substack_heart.py"],
-    "gmail_substack_archive": ["/home/noob/scripts/venv/bin/python", "/home/noob/scripts/gmail_substack_archive.py"],
+    "substack_heart": _locked("substack_heart", [
+        "/usr/bin/systemd-run", "--user", "--scope",
+        "-p", "MemoryMax=1G", "-p", "MemorySwapMax=512M", "-p", "CPUQuota=80%",
+        "/home/noob/scripts/venv/bin/python", "/home/noob/scripts/substack_heart.py",
+    ]),
+    "gmail_substack_archive": _locked("gmail_substack_archive", [
+        "/home/noob/scripts/venv/bin/python", "/home/noob/scripts/gmail_substack_archive.py",
+    ]),
     "blog_backup":            ["/home/noob/monitor/venv/bin/python", "/home/noob/monitor/run_backup.py"],
 }
 
@@ -119,7 +135,18 @@ def _determine_status(client_status, processed, failed):
 
 def _is_running(script: str) -> bool:
     proc = _running.get(script)
-    return proc is not None and proc.poll() is None
+    return (proc is not None and proc.poll() is None) or _lock_held(script)
+
+
+def _lock_held(script: str) -> bool:
+    try:
+        with open(f"{LOCK_DIR}/{script}.lock") as lock_file:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+    return False
 
 
 @app.route("/trigger/<script>", methods=["POST"])
@@ -130,7 +157,9 @@ def trigger_script(script):
         return redirect(f"/?busy={script}")
     try:
         _running[script] = subprocess.Popen(
-            SCRIPT_COMMANDS[script], env=os.environ.copy()
+            SCRIPT_COMMANDS[script],
+            # systemd-run --user needs this, and a system service isn't given it.
+            env={**os.environ, "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"},
         )
     except FileNotFoundError:
         return redirect(f"/?unavailable={script}")

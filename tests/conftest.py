@@ -22,7 +22,7 @@ def fresh_db(monkeypatch, tmp_path):
 
 
 @pytest.fixture()
-def app_client(fresh_db, monkeypatch):
+def app_client(fresh_db, monkeypatch, tmp_path):
     """Flask test client with a fresh database."""
     monkeypatch.setenv("MONITOR_API_KEY", "test-key")
 
@@ -30,6 +30,7 @@ def app_client(fresh_db, monkeypatch):
     import app as app_module
     importlib.reload(app_module)
 
+    monkeypatch.setattr(app_module, "LOCK_DIR", str(tmp_path))
     app_module.app.config["TESTING"] = True
     with app_module.app.test_client() as client:
         yield client

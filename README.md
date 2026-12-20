@@ -78,13 +78,15 @@ Alerts go through Resend's HTTPS API (DigitalOcean blocks outbound SMTP) — `MO
 
 | Script | Verb | Runs on |
 |---|---|---|
-| `substack_heart` | hearted | mikeyclarke.co.nz server, 00:00 UTC |
+| `substack_heart` | hearted | mikeyclarke.co.nz server, 10:00 UTC |
 | `medium_clap` | clapped | Mac (launchd), 12:00 local — Cloudflare blocks Medium from the server; not triggerable |
-| `gmail_substack_archive` | archived | mikeyclarke.co.nz server, 02:00 UTC |
-| `blog_backup` | backed up | mikeyclarke.co.nz server, 02:00 UTC |
+| `gmail_substack_archive` | archived | mikeyclarke.co.nz server, hourly at :15 |
+| `blog_backup` | backed up | mikeyclarke.co.nz server, 13:00 UTC |
 | `ticketmaster_import` | imported | comedy-gigs-app (remote; reports in, not triggerable) |
 | `eventfinda_import` | imported | comedy-gigs-app (remote; reports in, not triggerable) |
 | `gig_cleanup` | removed | comedy-gigs-app, after the imports: old and cancelled gigs pruned (remote; not triggerable) |
+
+"Run now" starts Heart and the Gmail archive with the same lock and limits as their cron lines in `~/Work/scripts/deploy.sh`. Change both together.
 
 ## Tests
 
